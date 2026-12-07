@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Trimmer</title>
+<!-- The libraries come straight from a CDN as ES modules, so this page needs no build step. The versions are
+     pinned; keep the three glTF-Transform packages on the same version or they will not recognise each other. -->
+<script type="importmap">
+{
+  "imports": {
+    "@gltf-transform/core": "https://cdn.jsdelivr.net/npm/@gltf-transform/core@4.5.1/+esm",
+    "@gltf-transform/extensions": "https://cdn.jsdelivr.net/npm/@gltf-transform/extensions@4.5.1/+esm",
+    "@gltf-transform/functions": "https://cdn.jsdelivr.net/npm/@gltf-transform/functions@4.5.1/+esm",
+    "meshoptimizer": "https://cdn.jsdelivr.net/npm/meshoptimizer@1.3.0/+esm",
+    "xatlas-wasm": "https://cdn.jsdelivr.net/npm/xatlas-wasm@0.2.0/dist/index.mjs"
+  }
+}
+</script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+<style>
+  :root { --bg: #f6f3ee; --card: #fffdf9; --ink: #2a2723; --soft: #6f685f; --line: #e3ddd3; --accent: #2f6f62; --accent-ink: #fff; --warn: #a2482e; --geo: #8a7b68; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1c1b19; --card: #262522; --ink: #ece7df; --soft: #a59d92; --line: #3a3833; --accent: #5fae9c; --accent-ink: #10201c; --warn: #e08a6c; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  p.lede { color: var(--soft); margin: 0 0 24px; max-width: 760px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
+  #drop { border: 2px dashed var(--line); border-radius: 12px; padding: 36px 16px; text-align: center; cursor: pointer; color: var(--soft); }
+  #drop.over { border-color: var(--accent); color: var(--ink); }
+  #drop strong { color: var(--ink); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 18px; }
+  label { display: block; font-size: 14px; color: var(--soft); }
+  label b { color: var(--ink); font-weight: 600; }
+  input[type=range], select { width: 100%; margin-top: 6px; }
+  select { padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  button { font: inherit; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 7px 14px; cursor: pointer; }
+  button.go { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 9px 20px; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .viewers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin: 14px 0; }
+  model-viewer { width: 100%; height: 360px; background: var(--bg); border-radius: 10px; border: 1px solid var(--line); }
+  .failed, .over { color: var(--warn); }
+  .ok { color: var(--accent); }
+  .muted { color: var(--soft); font-size: 14px; }
+  .big { font-size: 22px; font-weight: 700; }
+  a { color: var(--accent); }
+  .hidden { display: none; }
+  ul.notes { margin: 8px 0; padding-left: 20px; color: var(--soft); font-size: 14px; }
+  .estimate { margin: 16px 0 14px; padding: 14px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+  .estimate .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+  .estimate .size { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 10px 0 6px; background: var(--line); }
+  .split .geo { background: var(--geo); } .split .pic { background: var(--accent); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--soft); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .budget { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; color: var(--soft); }
+  .budget input { width: 90px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+  .budget select { width: auto; margin: 0; }
+  .meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 8px; }
+  .meter div { height: 100%; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Model Trimmer</h1>
+  <p class="lede">Open a GLB and it is made lighter here, in this browser tab, in two stages: its triangles are cut to a budget, then it is given its colour, by default a new picture painted from the original with its light and shade painted in. Nothing is uploaded anywhere. You get a before-and-after you can turn around, the numbers, and the light model to download.</p>
+
+  <section class="card" id="open-card">
+    <h2>1. Open a model</h2>
+    <div id="drop"><strong>Drop a .glb here</strong> or click to choose one<br><span class="muted">Binary glTF only. It stays on this computer.</span></div>
+    <input type="file" id="file" accept=".glb,model/gltf-binary" class="hidden">
+    <p id="open-msg" class="muted">No model to hand? Run <code>npm install</code> and <code>npm run samples</code>, then try the <a href="?src=samples/ship.glb">sample ship</a> or the <a href="?src=samples/ship-points.glb">sample point cloud</a>.</p>
+  </section>
+
+  <section class="card hidden" id="original-card">
+    <h2>The original</h2>
+    <table id="original-table"></table>
+  </section>
+
+  <section class="card hidden" id="settings-card">
+    <h2>2. Choose how light</h2>
+    <div class="presets" id="presets">
+      <button data-p='{"triangles":5000,"picture":512}'>Game piece (the default)</button>
+      <button data-p='{"triangles":1500,"picture":256}'>Lighter</button>
+      <button data-p='{"triangles":20000,"picture":1024}'>Detailed</button>
+      <button data-p='{"triangles":50000,"picture":2048}'>Close-up</button>
+    </div>
+    <div class="grid">
+      <label><span id="count-name">Triangles</span> <b id="count-v"></b><input type="range" id="count" min="0" max="100" step="1"></label>
+      <label>Picture size <b id="picture-v"></b>
+        <select id="picture"><option>128</option><option>256</option><option selected>512</option><option>1024</option><option>2048</option><option value="0">leave as it is</option></select></label>
+      <label>Colour
+        <select id="colour"><option value="painted" selected>Painted: new picture, with light and shade</option><option value="rebake">Rebake: new picture, colour only</option><option value="picture">Keep its own picture, shrunk</option></select></label>
+      <label class="own">Pictures kept
+        <select id="maps"><option value="colour" selected>Colour only (lightest)</option><option value="all">All (metal, bump, occlusion too)</option></select></label>
+      <label>Shape stored as
+        <select id="compress"><option value="none">Plain (opens anywhere)</option><option value="quantize" selected>Small numbers (most viewers)</option><option value="meshopt">Meshopt-compressed (smallest)</option></select></label>
+      <label class="own">If the number can't be reached cleanly
+        <select id="reach"><option value="look" selected>Keep the look, stop above it</option><option value="number">Reach the number, even if the picture tears</option></select></label>
+      <label class="own">Simplifier
+        <select id="simplify"><option value="auto" selected>Automatic</option><option value="strict">Strict: never cross a picture seam</option><option value="permissive">Permissive: may cross seams</option><option value="sloppy">Sloppy: ignores the surface</option></select></label>
+    </div>
+    <div class="estimate">
+      <div class="head"><span class="muted">Estimated download</span><span class="size" id="est-size">–</span><span class="muted" id="est-vs"></span></div>
+      <div class="split"><div class="geo" id="est-geo-bar"></div><div class="pic" id="est-pic-bar"></div></div>
+      <div class="legend"><span><i style="background:var(--geo)"></i>Shape <b id="est-geo"></b></span><span><i style="background:var(--accent)"></i>Pictures <b id="est-pic"></b></span><span>Graphics memory once loaded <b id="est-gpu"></b></span></div>
+      <div class="budget">
+        <label for="budget" style="display:inline">Budget</label>
+        <input id="budget" type="number" min="1" step="any" placeholder="none" inputmode="decimal">
+        <select id="budget-unit"><option value="1000" selected>KB</option><option value="1000000">MB</option></select>
+        <button id="fit" type="button">Fit to budget</button>
+        <span id="budget-msg"></span>
+      </div>
+      <div class="meter hidden" id="meter"><div id="meter-fill"></div></div>
+      <p class="muted" id="est-note" style="margin:8px 0 0"></p>
+    </div>
+    <p class="muted" id="colour-note"></p>
+    <button class="go" id="go">Trim it</button> <span id="go-msg" class="muted"></span>
+  </section>
+
+  <div id="runs"></div>
+</main>
+<script type="module">
+import { trimGLB, inspectGLB, isPointCloud } from "./src/trim.js";
+
+// The viewer needs its own copy of the meshopt decoder to show a meshopt-compressed result. It loads it as a
+// plain script, which the 1.x package no longer ships, so this is the last release that does.
+customElements.whenDefined("model-viewer").then(() => {
+  customElements.get("model-viewer").meshoptDecoderLocation = "https://cdn.jsdelivr.net/npm/meshoptimizer@0.20.0/meshopt_decoder.js";
+});
+
+const $ = (id) => document.getElementById(id);
+const mb = (b) => b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 1 : 2) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+const n = (x) => Math.round(Number(x)).toLocaleString("en-US");
+const safe = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let bytes = null, name = "model.glb", original = null, originalUrl = null, cloud = false;
+const done = [];   // this model's results so far: { settings, result }
+
+// ---- the count slider: logarithmic, 200 to 100,000 triangles (or 2,000 to 1,000,000 points) ----
+let exact = 5000;   // a preset's own number, until the slider is moved
+const LOW = () => cloud ? 2000 : 200, SPAN = 500;
+const nice = (x) => { const k = Math.pow(10, Math.floor(Math.log10(x)) - 1); return Math.round(x / k) * k; };
+const countFrom = (v) => exact || nice(LOW() * Math.pow(SPAN, v / 100));
+const countTo = (t) => Math.max(0, Math.min(100, Math.round(100 * Math.log(t / LOW()) / Math.log(SPAN))));
+const settings = () => ({ count: countFrom(+$("count").value), picture: +$("picture").value, maps: $("maps").value, compress: $("compress").value, simplify: $("simplify").value, reach: $("reach").value, colour: cloud ? "picture" : $("colour").value });
+
+// ---- the size estimate. Measured on this method's own results (see the README, "The size estimate"):
+//   shape    = points x bytes a point + triangles x 3 corners x bytes a corner + a little text
+//   pictures = for each one kept: pixels x bytes a pixel as WebP, and never more than it weighs now
+// A point of the mesh weighs 32 bytes plain (position 12, facing 12, place on the picture 8), 20 as small
+// numbers, about 13 meshopt-compressed. How many points a triangle needs depends on the model: 0.5 on a smooth
+// closed surface, close to 1 on a mesh whose picture is cut into many pieces. It is taken from the model itself.
+const POINT_BYTES = { none: 32, quantize: 20, meshopt: 13 };
+const CORNER_BYTES = { none: 2, quantize: 2, meshopt: 1 };
+const WEBP_BPP = { 128: 0.65, 256: 0.5, 512: 0.37, 1024: 0.26, 2048: 0.18 };   // bytes a pixel, colour picture at quality 0.85
+// The fewest triangles this model has kept with its look intact, once a result has shown it (see "reach").
+const floor = () => Math.min(Infinity, ...done.filter((d) => d.settings.colour === "picture" && d.settings.reach === "look" && !d.result.simplify.reached).map((d) => d.result.after.triangles));
+function pointsPerTriangle(s) {
+  // A new unwrap cuts the mesh into charts and doubles the points along every cut: measured, 1.05 to 1.15 a triangle.
+  if (s.colour !== "picture") return 1.1;
+  // Keeping the picture leaves its seams in place while the triangles between them go, so the share of seam points rises.
+  const now = original && original.triangles ? original.vertices / original.triangles : 0.6;
+  return Math.max(0.5, Math.min(1.0, now * 1.25));
+}
+const PAINTED_BPP = { 128: 0.4, 256: 0.3, 512: 0.19, 1024: 0.11, 2048: 0.07 };   // a rebaked picture, WebP at quality 0.85
+function rawEstimate(s) {
+  let geo, gpu;
+  if (cloud) {
+    const points = Math.min(s.count, original.points);
+    geo = points * { none: 16, quantize: 12, meshopt: 9 }[s.compress] + 800;
+    gpu = points * 16;
+  } else {
+    let tris = Math.min(s.count, original ? original.triangles : s.count);
+    if (s.colour === "picture" && s.reach === "look" && floor() < Infinity) tris = Math.max(tris, floor());
+    const points = tris * pointsPerTriangle(s);
+    geo = points * POINT_BYTES[s.compress] + tris * 3 * CORNER_BYTES[s.compress] * (points > 65534 && s.compress !== "meshopt" ? 2 : 1) + 1200 + 500 * (s.colour === "picture" && original ? original.materials : 1);
+    gpu = points * 32 + tris * 6;
+  }
+  let pic = 0;
+  if (s.colour !== "picture" && !cloud) {
+    const side = s.picture || 1024;
+    pic = side * side * PAINTED_BPP[side];
+    gpu += side * side * 4 * 4 / 3;
+  }
+  for (const image of original && (s.colour === "picture" || cloud) ? original.images : []) {
+    if (s.maps === "colour" && !image.colour) continue;
+    const side = s.picture || 2048;
+    pic += s.picture ? Math.min(image.bytes, side * side * WEBP_BPP[side]) : image.bytes;
+    gpu += side * side * 4 * 4 / 3;
+  }
+  return { geo, pic, gpu };
+}
+function correction(s) {
+  // once this model has results, the estimate is scaled to how far off it was for them: shape and picture apart
+  const k = { geo: 1, pic: 1, calibrated: false };
+  const same = done.filter((d) => d.settings.compress === s.compress && (d.settings.colour === "picture") === (s.colour === "picture"));
+  if (same.length) {
+    const ratios = same.map((d) => d.result.after.shapeBytes / rawEstimate(d.settings).geo);
+    k.geo = Math.min(2.5, Math.max(0.4, ratios.reduce((a, b) => a + b, 0) / ratios.length));
+    k.calibrated = true;
+  }
+  const sized = done.filter((d) => d.settings.picture === s.picture && d.settings.colour === s.colour && d.settings.maps === s.maps && d.result.after.pictureBytes > 0 && rawEstimate(d.settings).pic > 0);
+  if (sized.length) { k.pic = Math.min(4, Math.max(0.1, sized[0].result.after.pictureBytes / rawEstimate(sized[0].settings).pic)); k.calibrated = true; }
+  return k;
+}
+function estimate(s) {
+  const e = rawEstimate(s), k = correction(s);
+  return { geo: e.geo * k.geo, pic: e.pic * k.pic, total: e.geo * k.geo + e.pic * k.pic, gpu: e.gpu, calibrated: k.calibrated };
+}
+const budgetBytes = () => { const v = parseFloat($("budget").value); return v > 0 ? v * +$("budget-unit").value : 0; };
+
+function show() {
+  const s = settings();
+  $("count-v").textContent = n(s.count);
+  $("picture-v").textContent = s.picture ? s.picture + " px" : "";
+  if (!original) return;
+  const e = estimate(s);
+  $("est-size").textContent = "about " + mb(e.total);
+  $("est-geo").textContent = mb(e.geo);
+  $("est-pic").textContent = e.pic ? mb(e.pic) : "none";
+  $("est-gpu").textContent = mb(e.gpu);
+  $("est-geo-bar").style.width = (100 * e.geo / e.total) + "%";
+  $("est-pic-bar").style.width = (100 * e.pic / e.total) + "%";
+  $("est-vs").textContent = e.total < original.bytes ? Math.round(100 * (1 - e.total / original.bytes)) + "% smaller than the original" : "no smaller than the original";
+  const budget = budgetBytes();
+  $("meter").classList.toggle("hidden", !budget);
+  if (budget) {
+    const share = e.total / budget, over = share > 1;
+    $("meter-fill").style.width = Math.min(100, 100 * share) + "%";
+    $("meter-fill").style.background = over ? "var(--warn)" : "var(--accent)";
+    $("budget-msg").className = over ? "over" : "ok";
+    $("budget-msg").textContent = over ? "over by about " + mb(e.total - budget) : Math.round(100 * share) + "% of it";
+  } else { $("budget-msg").textContent = ""; }
+  $("est-note").textContent = (!cloud && s.colour === "picture" && s.reach === "look" && floor() < Infinity && s.count < floor() ? `This model stops at about ${n(floor())} triangles with its look intact, so the estimate is for that many. ` : "") +
+    (e.calibrated ? "Adjusted to how this model's earlier results came out. " : "") +
+    (e.pic > 2 * e.geo ? "Most of it is the picture: a smaller picture saves the most. " : e.geo > 2 * e.pic ? "Most of it is the shape: fewer triangles or tighter storage save the most. " : "") +
+    "An estimate; it sharpens after the first result.";
+  const own = s.colour === "picture";
+  document.querySelectorAll("label.own").forEach((el) => { el.style.display = own && !cloud ? "" : "none"; });
+  $("colour").parentNode.style.display = cloud ? "none" : "";
+  $("colour-note").textContent = cloud ? "A point cloud has no surface to paint, so its points are thinned and that is all."
+    : s.colour === "painted" ? "Painted: the reduced model gets a new unwrap and a new picture. Each texel takes the original's colour at that spot, and the original's light and shade is painted in, so detail the triangles no longer have still shows. Metal, shine and bump pictures are not carried over. About 5 seconds at 512 px, about 25 at 1024."
+    : s.colour === "rebake" ? "Rebake: as Painted, without the light and shade. The picture holds the original's colour only."
+    : "Keep its own picture: fastest, and keeps hard edges and (if asked) metal and bump pictures. But the original's unwrap is kept with it, and on a generated mesh that stops the simplifier far above a small budget.";
+}
+function fitToBudget() {
+  // the biggest picture that still leaves room for a fair number of triangles (five for every pixel across), then
+  // as many triangles as the rest allows
+  const budget = budgetBytes(), s = settings();
+  if (!budget) { $("budget-msg").className = "over"; $("budget-msg").textContent = "type a budget first"; return; }
+  const most = cloud ? original.points : Math.min(100000, original.triangles);
+  const sides = cloud || !original.images.length ? [s.picture] : [2048, 1024, 512, 256, 128];
+  for (const picture of sides) {
+    let lo = LOW(), hi = most;
+    if (estimate({ ...s, count: lo, picture }).total > budget) continue;
+    while (hi - lo > 50) { const mid = (lo + hi) / 2; if (estimate({ ...s, count: mid, picture }).total <= budget) lo = mid; else hi = mid; }
+    if (lo >= Math.min(most, picture * 5) || picture === sides[sides.length - 1]) {
+      const k = Math.pow(10, Math.floor(Math.log10(lo)) - 1);   // two figures, rounded down so it stays under
+      exact = Math.max(LOW(), Math.floor(lo / k) * k);
+      $("count").value = countTo(exact); $("picture").value = picture; show(); return;
+    }
+  }
+  $("budget-msg").className = "over"; $("budget-msg").textContent = "too small for even the lightest settings";
+}
+$("fit").addEventListener("click", fitToBudget);
+["budget", "budget-unit"].forEach((id) => $(id).addEventListener("input", show));
+$("count").addEventListener("input", () => { exact = 0; });
+["count", "picture", "maps", "compress", "simplify", "reach", "colour"].forEach((id) => $(id).addEventListener("input", show));
+document.querySelectorAll("#presets button").forEach((b) => b.addEventListener("click", () => {
+  const p = JSON.parse(b.dataset.p);
+  exact = cloud ? p.triangles * 10 : p.triangles; $("count").value = countTo(exact); $("picture").value = p.picture; show();
+}));
+
+// ---- opening a model ----
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", async (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) open(new Uint8Array(await f.arrayBuffer()), f.name); });
+$("file").addEventListener("change", async () => { const f = $("file").files[0]; if (f) open(new Uint8Array(await f.arrayBuffer()), f.name); });
+
+/** What the estimate needs to know about each picture inside: its weight, and whether it is a colour picture. */
+function listImages(glb) {
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  const doc = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + view.getUint32(12, true))));
+  const source = (t) => { const tex = (doc.textures || [])[t.index] || {}; const ext = Object.values(tex.extensions || {})[0]; return ext && ext.source !== undefined ? ext.source : tex.source; };
+  const colour = new Set();
+  for (const m of doc.materials || []) {
+    const pbr = m.pbrMetallicRoughness || {};
+    if (pbr.baseColorTexture) colour.add(source(pbr.baseColorTexture));
+    if (m.emissiveTexture) colour.add(source(m.emissiveTexture));
+  }
+  return (doc.images || []).map((im, i) => ({ bytes: im.bufferView !== undefined ? doc.bufferViews[im.bufferView].byteLength : 0, colour: colour.has(i) }));
+}
+
+function open(data, fileName) {
+  let stats;
+  try { stats = inspectGLB(data); } catch (e) { $("open-msg").textContent = e.message + " Export it as binary glTF (.glb) first."; return; }
+  bytes = data; name = fileName; original = { ...stats, images: listImages(data) }; cloud = isPointCloud(stats);
+  done.length = 0; $("runs").innerHTML = "";
+  if (originalUrl) URL.revokeObjectURL(originalUrl);
+  originalUrl = URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" }));
+  $("open-msg").textContent = "Opened " + fileName + ". Now pick how light it should be.";
+  $("count-name").textContent = cloud ? "Points" : "Triangles";
+  exact = cloud ? 50000 : 5000; $("count").value = countTo(exact);
+  const o = original;
+  $("original-table").innerHTML =
+    `<tr><th>File</th><td>${safe(fileName)}</td></tr>` +
+    `<tr><th>Size</th><td>${mb(o.bytes)} <span class="muted">(shape ${mb(o.shapeBytes)}, pictures ${o.pictures ? mb(o.pictureBytes) : "none"})</span></td></tr>` +
+    (cloud ? `<tr><th>Points</th><td>${n(o.points)} <span class="muted">(a point cloud, not a surface: the points can be thinned, and that is all)</span></td></tr>`
+           : `<tr><th>Triangles</th><td>${n(o.triangles)}</td></tr><tr><th>Points of the mesh</th><td>${n(o.vertices)}</td></tr>`) +
+    `<tr><th>Pictures inside</th><td>${o.pictures}</td></tr>` +
+    `<tr><th>Meshes / materials</th><td>${o.meshes} / ${o.materials}</td></tr>`;
+  $("original-card").classList.remove("hidden");
+  $("settings-card").classList.remove("hidden");
+  show();
+}
+
+// ---- trimming ----
+$("go").addEventListener("click", run);
+async function run() {
+  if (!bytes) return;
+  const s = settings();
+  $("go").disabled = true;
+  $("go-msg").textContent = "Working…";
+  await new Promise((r) => setTimeout(r, 30));   // let "Working…" show before the tab is busy
+  let result = null;
+  try {
+    result = await trimGLB(bytes, {
+      triangles: s.count, points: s.count, colour: s.colour, pictureSize: s.picture, maps: s.maps, compress: s.compress, simplify: s.simplify, reach: s.reach,
+      // say what is happening, and give the browser a moment to show it before the tab is busy again
+      onStep: (text) => { $("go-msg").textContent = text + "…"; return new Promise((r) => setTimeout(r, 0)); },
+    });
+  } catch (e) {
+    console.error(e);
+    $("go-msg").innerHTML = `<span class="failed">That didn't work: ${safe(e.message)}</span>`;
+  }
+  $("go").disabled = false;
+  if (!result) return;
+  const guess = estimate(s).total;
+  done.push({ settings: s, result });
+  $("go-msg").textContent = `Done in ${(result.ms / 1000).toFixed(1)} s. The result is below.`;
+  card(s, result, guess);
+  show();
+}
+
+function card(s, r, guess) {
+  const o = r.before, t = r.after;
+  const url = URL.createObjectURL(new Blob([r.glb], { type: "model/gltf-binary" }));
+  const file = name.replace(/\.glb$/i, "") + `-${cloud ? t.points + "pts" : t.triangles + "tri"}${s.picture && t.pictures ? "-" + s.picture + "px" : ""}.glb`;
+  const how = { painted: "painted", rebake: "rebaked", picture: "its own picture" }[r.colour];
+  const title = cloud ? `${n(t.points)} points` : `${n(t.triangles)} triangles` + (t.pictures ? `, ${r.colour !== "picture" ? (s.picture || 1024) + " px " + how + " picture" : s.picture ? s.picture + " px picture" : "picture as it was"}` : "");
+  const STAGE = { read: "read", tidy: "tidy", simplify: "simplify", unwrap: "unwrap", bvh: "sort triangles", bake: "paint", picture: "picture", write: "write" };
+  const times = Object.entries(r.stages).filter(([, ms]) => ms >= 10).map(([k, ms]) => `${STAGE[k] || k} ${(ms / 1000).toFixed(ms < 995 ? 2 : 1)} s`).join(", ");
+  const method = { strict: "strict", permissive: "permissive (crossed picture seams)", sloppy: "sloppy", prune: "strict, small loose parts dropped", none: "not needed" }[r.simplify.method === "permissive" && r.colour !== "picture" ? "strict" : r.simplify.method] + (r.simplify.reached ? "" : ", stopped above the number");
+  const shrunk = r.pictures.filter((p) => p.to).map((p) => `${p.from.size ? p.from.size.join("×") : "?"} → ${p.to.size.join("×")} ${p.to.mimeType.replace("image/", "")}`).join(", ");
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `
+    <h2>${title}</h2>
+    <p><span class="big">${Math.round(1000 * r.saved) / 10}%</span> smaller file${cloud ? "" : `, <span class="big">${n(o.triangles / Math.max(1, t.triangles))}×</span> fewer triangles`}. <span class="muted">Took ${(r.ms / 1000).toFixed(1)} s. Estimated about ${mb(guess)}, came out ${mb(t.bytes)}.</span></p>
+    <table>
+      <tr><th></th><th class="num">Original</th><th class="num">Trimmed</th></tr>
+      <tr><td>File</td><td class="num">${mb(o.bytes)}</td><td class="num">${mb(t.bytes)}</td></tr>
+      <tr><td>&nbsp;&nbsp;of which shape</td><td class="num">${mb(o.shapeBytes)}</td><td class="num">${mb(t.shapeBytes)}</td></tr>
+      <tr><td>&nbsp;&nbsp;of which pictures</td><td class="num">${o.pictures ? `${o.pictures} (${mb(o.pictureBytes)})` : "none"}</td><td class="num">${t.pictures ? `${t.pictures} (${mb(t.pictureBytes)})` : "none"}</td></tr>
+      ${cloud ? `<tr><td>Points</td><td class="num">${n(o.points)}</td><td class="num">${n(t.points)}</td></tr>`
+              : `<tr><td>Triangles</td><td class="num">${n(o.triangles)}</td><td class="num">${n(t.triangles)}</td></tr>
+                 <tr><td>Points of the mesh</td><td class="num">${n(o.vertices)}</td><td class="num">${n(t.vertices)}</td></tr>
+                 <tr><td>Meshes / materials</td><td class="num">${o.meshes} / ${o.materials}</td><td class="num">${t.meshes} / ${t.materials}</td></tr>
+                 <tr><td>Simplifier</td><td class="num"></td><td class="num">${method}</td></tr>`}
+      ${shrunk ? `<tr><td>Pictures</td><td class="num"></td><td class="num">${safe(shrunk)}</td></tr>` : ""}
+      ${r.rebake ? `<tr><td>New picture</td><td class="num"></td><td class="num">${r.rebake.pictureSize}×${r.rebake.pictureSize} ${r.rebake.picture.mimeType.replace("image/", "")}, ${n(r.rebake.charts)} charts, baked at ${r.rebake.bakeSize} with ${n(r.rebake.rays)} rays</td></tr>` : ""}
+      <tr><td>Time</td><td class="num"></td><td class="num">${times}</td></tr>
+    </table>
+    ${r.notes.length ? `<ul class="notes">${r.notes.map((x) => `<li>${safe(x)}</li>`).join("")}</ul>` : ""}
+    <div class="viewers">
+      <div><model-viewer src="${originalUrl}" camera-controls loading="eager" shadow-intensity="0.6" exposure="1.1" interaction-prompt="none" alt="The original"></model-viewer><div class="muted">Original (${mb(o.bytes)})</div></div>
+      <div><model-viewer src="${url}" camera-controls loading="eager" shadow-intensity="0.6" exposure="1.1" interaction-prompt="none" alt="The trimmed model"></model-viewer><div class="muted">Trimmed (${mb(t.bytes)}). Drag either one; the other follows.</div></div>
+    </div>
+    <p><a class="download" href="${url}" download="${safe(file)}">Download the trimmed GLB</a> <span class="muted">${safe(file)}</span></p>`;
+  $("runs").prepend(el);
+  // turn one, and the other turns with it
+  const [a, b] = el.querySelectorAll("model-viewer");
+  const follow = (from, to) => from.addEventListener("camera-change", (e) => {
+    if (e.detail.source !== "user-interaction") return;
+    const orbit = from.getCameraOrbit();
+    to.cameraOrbit = `${orbit.theta}rad ${orbit.phi}rad ${orbit.radius}m`;
+    to.fieldOfView = from.getFieldOfView() + "deg";
+  });
+  follow(a, b); follow(b, a);
+}
+
+// ---- a model by address: ?src=some.glb opens it; adding &triangles=5000&picture=512&go=1 trims it straight away ----
+const query = new URLSearchParams(location.search);
+if (query.get("src")) {
+  $("open-msg").textContent = "Fetching " + query.get("src") + "…";
+  try {
+    const got = await fetch(query.get("src"));
+    if (!got.ok) throw new Error(got.status + " " + got.statusText);
+    open(new Uint8Array(await got.arrayBuffer()), query.get("src").split("/").pop());
+    if (query.get("triangles") || query.get("points")) { exact = +(query.get("triangles") || query.get("points")); $("count").value = countTo(exact); }
+    for (const id of ["picture", "maps", "compress", "simplify", "reach", "colour"]) if (query.get(id)) $(id).value = query.get(id);
+    show();
+    if (query.get("go")) await run();
+  } catch (e) {
+    $("open-msg").textContent = `Couldn't fetch ${query.get("src")} (${e.message}). For the samples, run "npm run samples" first.`;
+  }
+}
+show();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-stub",
+  "description": "An empty stand-in for the sharp image library, so installing this project downloads no native binaries. See the README.",
+  "main": "index.js",
+  "license": "MIT"
+}

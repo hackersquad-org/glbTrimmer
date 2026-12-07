@@ -1,0 +1,27 @@
+{
+  "name": "glb-trimmer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Trims a GLB to a triangle and file-size budget in the browser or in Node. No server, no Blender.",
+  "type": "module",
+  "main": "src/trim.js",
+  "scripts": {
+    "samples": "node scripts/make-samples.mjs",
+    "test": "node scripts/test.mjs",
+    "serve": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "meshoptimizer": "1.3.0",
+    "sharp": "file:stubs/sharp",
+    "xatlas-wasm": "0.2.0"
+  },
+  "overrides": {
+    "sharp": "$sharp"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

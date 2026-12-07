@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model Trimmer: browser check</title>
+<!-- Runs the trimmer in a real browser on the files named in the address, at several picture sizes, and prints
+     what came out as JSON. This is where the WebP numbers in the README and in index.html's estimate come from.
+
+         test/browser.html?files=../samples/ship.glb&triangles=20000,5000&reach=look,number&compress=quantize,meshopt&sizes=1024,512
+
+     Headless:  chrome --headless=new --virtual-time-budget=120000 --dump-dom "http://127.0.0.1:8091/test/browser.html?files=..." -->
+<script type="importmap">
+{
+  "imports": {
+    "@gltf-transform/core": "https://cdn.jsdelivr.net/npm/@gltf-transform/core@4.5.1/+esm",
+    "@gltf-transform/extensions": "https://cdn.jsdelivr.net/npm/@gltf-transform/extensions@4.5.1/+esm",
+    "@gltf-transform/functions": "https://cdn.jsdelivr.net/npm/@gltf-transform/functions@4.5.1/+esm",
+    "meshoptimizer": "https://cdn.jsdelivr.net/npm/meshoptimizer@1.3.0/+esm",
+    "xatlas-wasm": "https://cdn.jsdelivr.net/npm/xatlas-wasm@0.2.0/dist/index.mjs"
+  }
+}
+</script>
+</head>
+<body>
+<pre id="out">running</pre>
+<script type="module">
+import { trimGLB } from "../src/trim.js";
+const query = new URLSearchParams(location.search);
+const files = (query.get("files") || "../samples/ship.glb").split(",");
+const sizes = (query.get("sizes") || "1024,512,256,128").split(",").map(Number);
+const rows = [];
+try {
+  for (const file of files) {
+    const bytes = new Uint8Array(await (await fetch(file)).arrayBuffer());
+    for (const pictureSize of sizes) {
+      for (const colour of (query.get("colour") || "painted").split(",")) for (const reach of colour === "picture" ? (query.get("reach") || "look").split(",") : ["number"]) {
+        for (const compress of (query.get("compress") || "quantize").split(",")) {
+          for (const budget of (query.get("triangles") || "5000").split(",").map(Number)) {
+            const r = await trimGLB(bytes, { triangles: budget, points: budget, colour, pictureSize, reach, compress, maps: query.get("maps") || "colour" });
+            rows.push({
+              file, budget, colour: r.colour, pictureSize, reach, compress, ms: r.ms, stages: r.stages, rebake: r.rebake, method: r.simplify.method, reached: r.simplify.reached,
+              before: { bytes: r.before.bytes, triangles: r.before.triangles, points: r.before.points, pictureBytes: r.before.pictureBytes },
+              after: { bytes: r.after.bytes, triangles: r.after.triangles, points: r.after.points, shapeBytes: r.after.shapeBytes, pictureBytes: r.after.pictureBytes },
+              smaller: +(100 * r.saved).toFixed(1),
+              pictures: r.pictures.map((p) => ({ slots: p.slots, from: p.from, to: p.to, bytesPerPixel: p.to ? +(p.to.bytes / (p.to.size[0] * p.to.size[1])).toFixed(3) : null })),
+              notes: r.notes,
+            });
+          }
+        }
+      }
+    }
+  }
+  document.getElementById("out").textContent = "RESULT " + JSON.stringify(rows);
+} catch (e) {
+  document.getElementById("out").textContent = "FAILED " + e.message + "\n" + e.stack;
+}
+</script>
+</body>
+</html>
